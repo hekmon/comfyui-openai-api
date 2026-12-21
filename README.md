@@ -142,7 +142,7 @@ Keeps a history within a number of turns and, optionally, of images: for servers
 - **Each limit works on its own**: above `Max Turns` turns, the oldest turns are dropped. Above `Max Images` images (counted in the kept turns), the oldest images are removed. A history within `Max Turns` never loses a turn because of its images.
 - **Budget**: only the history the node receives is counted, not what the next nodes add in this run. What the node keeps plus what one run adds must fit what the server accepts: e.g. a server limited to 8 images per conversation, with 1 new image per run: `Max Images` 7.
 - **What is kept**: the leading system/developer message, and whole turns: the first kept message after it is always a user message (answers before the first user message are dropped). Only images are removed from the kept turns, never text: a message left without any content gets the text `[image removed]`, so that the conversation stays valid for the server. An empty input (`None`) is passed through as is.
-- **Console report**: each time it runs, the node logs the number of turns and images of the history, and after a cut the dropped and kept turns, each with the start of its prompt and its images (up to 10 turns on each side).
+- **Console report**: each time it runs, the node logs the number of turns and images of the history on one line, before and after when something was cut.
 
 **Keep margins (advanced)**
 
