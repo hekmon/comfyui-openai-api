@@ -4,7 +4,7 @@
 
 ComfyUI nodes to use language models and vision language models in your workflows, through any OpenAI compatible chat completions API.
 
-- **Any OpenAI compatible server**: local ones (llama.cpp, vLLM, SGLang, Ollama, LM Studio, tabbyAPI, Unsloth Studio, Basalt...) or cloud providers (OpenAI, OpenRouter...).
+- **Any OpenAI compatible server**: local ones (llama.cpp, vLLM, SGLang, Ollama, LM Studio, tabbyAPI, Unsloth Studio, Basalt, Strata...) or cloud providers (OpenAI, OpenRouter...).
 - **Text and images**: send a batch of images along with the prompt to a vision model.
 - **Conversations**: chain the history from node to node, or carry it across queued runs with the memory nodes to build [looping workflows](#looping-workflows).
 - **Reasoning (thinking) models**: their reasoning is kept in the history and, optionally, sent back to the server on the next turns, for models that reuse their past thinking. It can also be printed in the console.
@@ -178,8 +178,8 @@ Asks a local inference server to unload its model, e.g. to free VRAM before an i
 | `Value` | | Any value to unload after, usually the Chat Completion `Response`: the node runs once it is ready |
 | `API Client` | | The same [Client](#client) as your Chat Completion, no change needed |
 | `Server Type` | `ollama` | Your server software (table below). There is no "try every server" mode |
-| `Model` | empty | The model name, as in the Chat Completion. Required for llama.cpp, LM Studio, Ollama, Unsloth Studio and Basalt; tabbyAPI ignores it and unloads its loaded model |
-| `Timeout` (advanced) | 10 | Duration of the unload request, in seconds. Redirects are not followed, and it is not retried, except for up to 2 seconds when Basalt answers that it is busy |
+| `Model` | empty | The model name, as in the Chat Completion. Required for llama.cpp, LM Studio, Ollama, Unsloth Studio and Basalt; tabbyAPI and Strata ignore it and unload their loaded model |
+| `Timeout` (advanced) | 10 | Duration of the unload request, in seconds. Redirects are not followed, and it is not retried, except for up to 2 seconds when Basalt or Strata answers that it is busy |
 | `Fail On Error` (advanced) | off | Stops the workflow when the unload fails. Off, a warning is logged and the value is passed through anyway |
 
 - **Same client**: keep the usual `.../v1` Base URL. Its API key and its connection are reused, and the server root used by the unload routes below is the Base URL without its trailing `/v1`.
@@ -194,6 +194,7 @@ Asks a local inference server to unload its model, e.g. to free VRAM before an i
 | tabbyAPI | `POST /v1/model/unload` | only with inline model loading (3) | an admin key in `OPENAI_API_KEY` |
 | Basalt (sleep) | `POST /sleep` with the model name | yes, wakes in seconds | version 0.8.0 or later, on Linux, with enough free RAM (4) |
 | Basalt (unload) | `POST /v1/unload` | yes, loads from the disk again | its API key in `OPENAI_API_KEY`, if it has one (4) |
+| [Strata](https://github.com/Niko1221/Strata) | `POST /v1/unload` | yes, automatic | its API key in `OPENAI_API_KEY`, if it has one |
 
 1. `llama-server` started without `-m` (with `--models-dir`, `--models-preset` or the cache).
 2. Both under *Settings > API* in Unsloth Studio (*Model auto-switch* is off by default). The key (`sk-unsloth-...`) goes in `OPENAI_API_KEY`; with keyless access, leave `OPENAI_API_KEY` unset.

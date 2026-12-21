@@ -80,6 +80,12 @@ SERVER_TYPES: dict[str, ServerType] = {
         "/v1/unload", needs_model=True,
         body=lambda model: {"model": model},
         retry_busy=True),
+    # One model per server. Not named: Strata answers 404 to any other name
+    # than its main one, even to the aliases its chat completions accept
+    "Strata": ServerType(
+        "/v1/unload", needs_model=False,
+        body=lambda model: {},
+        retry_busy=True),
 }
 
 # How long an unload refused because the server is busy is asked again, and how
@@ -203,12 +209,12 @@ class UnloadModel(io.ComfyNode):
                     display_name="Server Type",
                     options=list(SERVER_TYPES.keys()),
                     default="ollama",
-                    tooltip="The inference server software. tabbyAPI: needs an admin key in OPENAI_API_KEY, and reloads on the next request only with inline_model_loading: true in its config.yml (and an admin key). llama.cpp: only in router mode (llama-server started without -m), reloads on demand unless --no-models-autoload. LM Studio: reloads on demand with JIT loading enabled (default). ollama: reloads on demand. Unsloth Studio: needs version 0.1.907 or later and a Studio API key (sk-unsloth-...) in OPENAI_API_KEY, or keyless access with OPENAI_API_KEY unset; reloads on demand only with Model auto-switch enabled (Settings > API, off by default). Basalt (sleep): needs version 0.8.0 or later on Linux; frees the VRAM but keeps the model in RAM, the next request wakes it in seconds. Basalt (unload): frees the VRAM and the RAM, the next request loads the model from the disk again.",
+                    tooltip="The inference server software. tabbyAPI: needs an admin key in OPENAI_API_KEY, and reloads on the next request only with inline_model_loading: true in its config.yml (and an admin key). llama.cpp: only in router mode (llama-server started without -m), reloads on demand unless --no-models-autoload. LM Studio: reloads on demand with JIT loading enabled (default). ollama: reloads on demand. Unsloth Studio: needs version 0.1.907 or later and a Studio API key (sk-unsloth-...) in OPENAI_API_KEY, or keyless access with OPENAI_API_KEY unset; reloads on demand only with Model auto-switch enabled (Settings > API, off by default). Basalt (sleep): needs version 0.8.0 or later on Linux; frees the VRAM but keeps the model in RAM, the next request wakes it in seconds. Basalt (unload): frees the VRAM and the RAM, the next request loads the model from the disk again. Strata: reloads on demand.",
                 ),
                 io.String.Input(
                     id="model",
                     display_name="Model",
-                    tooltip="The model to unload, same name as in the chat completion node. Required for llama.cpp, LM Studio, ollama, Unsloth Studio and Basalt, ignored by tabbyAPI (unloads its only model).",
+                    tooltip="The model to unload, same name as in the chat completion node. Required for llama.cpp, LM Studio, ollama, Unsloth Studio and Basalt, ignored by tabbyAPI and Strata (they unload their only model).",
                     default="",
                 ),
                 io.Float.Input(
@@ -265,7 +271,7 @@ class UnloadModel(io.ComfyNode):
             # A None timeout would mean no timeout at all
             check_input(timeout, (int, float), "Timeout", "a number", "Unload Model", optional=False)
             # A linked model can be None (nothing stored): no model, which
-            # tabbyAPI does not need
+            # tabbyAPI and Strata do not need
             check_input(model, str, "Model", "a text", "Unload Model")
             model = (model or "").strip()
             error = check_unload_inputs(server_type, model)
