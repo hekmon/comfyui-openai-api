@@ -9,11 +9,12 @@ from . import aioloop
 PREFIX = "[openai-api]"
 
 # The library loggers logging at INFO or above for the requests of this pack:
-# httpx logs every request ('HTTP Request: POST ... "HTTP/1.1 200 OK"') and the
-# OpenAI SDK every retry ("Retrying request ..."). A logger filter only sees
-# the records created on that exact logger, not on its children: these are
-# the names the records are created on, not their parents.
-LIBRARY_LOGGERS = ("httpx", "openai._base_client")
+# the HTTP client logs every request ('HTTP Request: POST ... "HTTP/1.1 200
+# OK"') and the OpenAI SDK every retry ("Retrying request ..."). The HTTP client
+# is httpx or, with the recent SDK versions, its httpx2 successor. A logger
+# filter only sees the records created on that exact logger, not on its
+# children: these are the names the records are created on, not their parents.
+LIBRARY_LOGGERS = ("httpx", "httpx2", "openai._base_client")
 
 
 class _PrefixAdapter(logging.LoggerAdapter):
