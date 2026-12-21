@@ -1,3 +1,4 @@
+from itertools import pairwise
 from typing import Any
 
 from openai.types.chat.chat_completion_message_param import ChatCompletionMessageParam
@@ -140,6 +141,84 @@ def trim_history(messages: list[ChatCompletionMessageParam], max_turns: int, max
     if 0 <= max_images < count_images(kept):
         return keep_last_images(kept, keep_images)
     return kept
+
+
+# Bounds of the console report: turns listed on each side (dropped, kept) and
+# characters of their prompt
+_REPORT_MAX_TURNS = 10
+_REPORT_MAX_CHARS = 80
+
+
+def _turns(messages: list[ChatCompletionMessageParam]) -> list[list[ChatCompletionMessageParam]]:
+    """The messages of each turn, its user message first."""
+    _, rest, turn_starts = _split_turns(messages)
+    return [rest[start:end] for start, end in pairwise([*turn_starts, len(rest)])]
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _excerpt(message: ChatCompletionMessageParam) -> str:
+    """The start of the text of a message, on one line. Only its text parts:
+    never the image data. Any other content has no text."""
+    content: Any = message.get("content")
+    parts = content if isinstance(content, list) else [{"type": "text", "text": content}]
+    texts = [p.get("text") for p in parts if isinstance(p, dict) and p.get("type") == "text"]
+    text = " ".join(" ".join(t for t in texts if isinstance(t, str)).split())
+    if not text:
+        return "(no text)"
+    return f'"{text[:_REPORT_MAX_CHARS]}{"..." if len(text) > _REPORT_MAX_CHARS else ""}"'
+
+
+def _report_turns(title: str, turns: list[tuple[int, str, int, int]]) -> list[str]:
+    """The lines of one side of the report. A turn is its number in the input
+    history, the excerpt of its prompt, its images and the removed ones."""
+    if not turns:
+        return []
+    # Too many turns: the ones losing images first, then the most recent ones
+    listed = sorted(sorted(turns, key=lambda t: (t[3] == 0, -t[0]))[:_REPORT_MAX_TURNS])
+    lines = [f"  {title} ({len(turns)}):"]
+    for number, excerpt, images, removed in listed:
+        details = f" [{_count(images, 'image')}{f', {removed} removed' if removed else ''}]" if images else ""
+        lines.append(f"    #{number} {excerpt}{details}")
+    if len(turns) > len(listed):
+        lines.append(f"    ... {len(turns) - len(listed)} more")
+    return lines
+
+
+def trim_report(messages: list[ChatCompletionMessageParam], trimmed: list[ChatCompletionMessageParam],
+                max_turns: int, max_images: int = -1, keep_turns: int = -1, keep_images: int = -1) -> str:
+    """What trim_history (same limits) did to messages, for the console: one
+    line when nothing was cut, else the counts before and after, then the
+    dropped turns and the kept ones."""
+    keep_turns, keep_images, _ = effective_keep(max_turns, max_images, keep_turns, keep_images)
+    turns, turns_after = _turns(messages), _turns(trimmed)
+    images, images_after = count_images(messages), count_images(trimmed)
+    # The replies before the first user message, always dropped
+    _, rest, turn_starts = _split_turns(messages)
+    orphans = turn_starts[0] if turn_starts else len(rest)
+    max_images_text = "no limit" if max_images == -1 else f"max {max_images}"
+    if len(trimmed) == len(messages) and images_after == images:
+        return (f"nothing cut, the history has {_count(len(turns), 'turn')} (max {max_turns}) "
+                f"and {_count(images, 'image')} ({max_images_text})")
+
+    dropped = len(turns) - len(turns_after)
+    if max_images != -1:
+        max_images_text += f", keep {keep_images}"
+    lines = [f"history cut, turns: {len(turns)} -> {len(turns_after)} (max {max_turns}, keep {keep_turns}), "
+             f"images: {images} -> {images_after} ({max_images_text})"]
+    if orphans:
+        lines.append(f"  dropped {_count(orphans, 'message')} before the first user message")
+    described = []
+    for i, turn in enumerate(turns):
+        turn_images = count_images(turn)
+        # The kept turns are the last ones, in the same order
+        removed = turn_images - count_images(turns_after[i - dropped]) if i >= dropped else 0
+        described.append((i + 1, _excerpt(turn[0]), turn_images, removed))
+    lines += _report_turns("dropped turns", described[:dropped])
+    lines += _report_turns("kept turns", described[dropped:])
+    return "\n".join(lines)
 
 
 def check_trim_inputs(max_turns: int, max_images: int, keep_turns: int, keep_images: int) -> str | None:
@@ -288,8 +367,11 @@ class TrimHistory(io.ComfyNode):
         # A Load Memory node returns None on the first run of a loop: keep it
         # as "no history" instead of failing
         if history is None:
+            logger.info("Trim History: no history yet, nothing to cut")
             return io.NodeOutput(None)
         check_history(history, "Trim History")
+        messages = history.history or []
         # trim_history returns a new list and never modifies its input
-        return io.NodeOutput(HistoryPayload(trim_history(history.history or [], max_turns, max_images,
-                                                         keep_turns, keep_images)))
+        trimmed = trim_history(messages, *values)
+        logger.info("Trim History: %s", trim_report(messages, trimmed, *values))
+        return io.NodeOutput(HistoryPayload(trimmed))
