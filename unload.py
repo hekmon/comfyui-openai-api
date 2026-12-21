@@ -1,5 +1,7 @@
+import asyncio
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import comfy.model_management
@@ -27,6 +29,13 @@ class ServerType:
     # Appended to the default hints of the 401/403 and 404/405 errors
     auth_hint: str = ""
     route_hint: str = ""
+    # Hints for the other HTTP errors, by status
+    hints: dict[int, str] = field(default_factory=dict)
+    # The server answers 409 while a request runs: asked again for a short
+    # while (see _post_unload)
+    retry_busy: bool = False
+    # What the model is after a success, for the log
+    result: str = "unloaded"
 
 
 # Backend specific unload calls (the OpenAI API has no such endpoint). Only
@@ -57,7 +66,26 @@ SERVER_TYPES: dict[str, ServerType] = {
         body=lambda model: {"model": model},
         auth_hint=" (Unsloth Studio expects one of its sk-unsloth-... API keys, or OPENAI_API_KEY unset with keyless access)",
         route_hint=" (Unsloth Studio has this route since version 0.1.907: update it)"),
+    # Two ways to free the VRAM. The sleep must always name the model: without
+    # one, Basalt holds the whole server and answers 503 to every request until
+    # an explicit wake up. With one, the next request wakes the model.
+    "Basalt (sleep)": ServerType(
+        "/sleep", needs_model=True,
+        body=lambda model: {"model": model},
+        hints={400: "Basalt can put a single model to sleep since version 0.8.0: update it, or use Basalt (unload)",
+               501: "this Basalt server can not sleep (Linux only): use Basalt (unload)",
+               503: "the model is not loaded, or the server lacks free RAM to hold its GPU state: Basalt (unload) needs none"},
+        retry_busy=True, result="asleep"),
+    "Basalt (unload)": ServerType(
+        "/v1/unload", needs_model=True,
+        body=lambda model: {"model": model},
+        retry_busy=True),
 }
+
+# How long an unload refused because the server is busy is asked again, and how
+# often, in seconds
+_BUSY_RETRY_DURATION = 2.0
+_BUSY_RETRY_INTERVAL = 0.2
 
 
 def server_root(base_url: str) -> str:
@@ -81,7 +109,26 @@ def _unload_hints(server_type: str) -> dict[int, str]:
     spec = SERVER_TYPES[server_type]
     auth = "authentication refused: check OPENAI_API_KEY" + spec.auth_hint
     route = f"check the Server Type ({server_type}), the model name and the Base URL" + spec.route_hint
-    return {401: auth, 403: auth, 404: route, 405: route}
+    return {401: auth, 403: auth, 404: route, 405: route, **spec.hints}
+
+
+async def _post_unload(client: AsyncOpenAI, url: str, body: dict[str, Any] | None, options: dict[str, Any],
+                       retry_busy: bool) -> None:
+    """Send the unload request. With retry_busy, a 409 (nothing was done, a
+    request is running) is asked again for a short while: these servers send
+    the chat completion answer just before they consider its request over, and
+    this node runs right after that answer."""
+    deadline = time.monotonic() + _BUSY_RETRY_DURATION
+    while True:
+        try:
+            # cast_to=str: the answer is only read as text, never parsed:
+            # unload routes may answer with an empty body or plain text
+            await client.post(url, cast_to=str, body=body, options=options)  # type: ignore[arg-type]
+            return
+        except openai.ConflictError:
+            if not retry_busy or time.monotonic() >= deadline:
+                raise
+        await asyncio.sleep(_BUSY_RETRY_INTERVAL)
 
 
 async def unload_model(client: AsyncOpenAI, server_type: str, model: str, timeout: float) -> None:
@@ -96,7 +143,8 @@ async def unload_model(client: AsyncOpenAI, server_type: str, model: str, timeou
     body = spec.body(model)
     options: dict[str, Any] = {
         "timeout": timeout,
-        # An unload is never retried silently, whatever the client Max Retries
+        # Never retried by the SDK, whatever the client Max Retries (only a
+        # busy server is asked again, see _post_unload)
         "max_retries": 0,
         # Never follow redirects: the Authorization header (the API key) must
         # only go to the base URL host, and a redirected request could report
@@ -106,9 +154,7 @@ async def unload_model(client: AsyncOpenAI, server_type: str, model: str, timeou
     if body is None:
         # No body (tabbyAPI): no JSON Content-Type either
         options["headers"] = {"Content-Type": openai.Omit()}
-    # cast_to=str: the answer is only read as text, never parsed: unload routes
-    # may answer with an empty body or plain text
-    request = client.post(url, cast_to=str, body=body, options=options)  # type: ignore[arg-type]
+    request = _post_unload(client, url, body, options, spec.retry_busy)
     try:
         await run_interruptible(aioloop.submit(request))
     except openai.APIError as err:
@@ -157,12 +203,12 @@ class UnloadModel(io.ComfyNode):
                     display_name="Server Type",
                     options=list(SERVER_TYPES.keys()),
                     default="ollama",
-                    tooltip="The inference server software. tabbyAPI: needs an admin key in OPENAI_API_KEY, and reloads on the next request only with inline_model_loading: true in its config.yml (and an admin key). llama.cpp: only in router mode (llama-server started without -m), reloads on demand unless --no-models-autoload. LM Studio: reloads on demand with JIT loading enabled (default). ollama: reloads on demand. Unsloth Studio: needs version 0.1.907 or later and a Studio API key (sk-unsloth-...) in OPENAI_API_KEY, or keyless access with OPENAI_API_KEY unset; reloads on demand only with Model auto-switch enabled (Settings > API, off by default).",
+                    tooltip="The inference server software. tabbyAPI: needs an admin key in OPENAI_API_KEY, and reloads on the next request only with inline_model_loading: true in its config.yml (and an admin key). llama.cpp: only in router mode (llama-server started without -m), reloads on demand unless --no-models-autoload. LM Studio: reloads on demand with JIT loading enabled (default). ollama: reloads on demand. Unsloth Studio: needs version 0.1.907 or later and a Studio API key (sk-unsloth-...) in OPENAI_API_KEY, or keyless access with OPENAI_API_KEY unset; reloads on demand only with Model auto-switch enabled (Settings > API, off by default). Basalt (sleep): needs version 0.8.0 or later on Linux; frees the VRAM but keeps the model in RAM, the next request wakes it in seconds. Basalt (unload): frees the VRAM and the RAM, the next request loads the model from the disk again.",
                 ),
                 io.String.Input(
                     id="model",
                     display_name="Model",
-                    tooltip="The model to unload, same name as in the chat completion node. Required for llama.cpp, LM Studio, ollama and Unsloth Studio, ignored by tabbyAPI (unloads its only model).",
+                    tooltip="The model to unload, same name as in the chat completion node. Required for llama.cpp, LM Studio, ollama, Unsloth Studio and Basalt, ignored by tabbyAPI (unloads its only model).",
                     default="",
                 ),
                 io.Float.Input(
@@ -226,7 +272,8 @@ class UnloadModel(io.ComfyNode):
             if error is not None:
                 raise ValueError(f"Unload Model: {error}")
             await unload_model(client, server_type, model, timeout)
-            logger.info("Unload Model: %s model %s unloaded", server_type, model or "(current)")
+            logger.info("Unload Model: %s model %s %s", server_type, model or "(current)",
+                        SERVER_TYPES[server_type].result)
         except comfy.model_management.InterruptProcessingException:
             # An Exception subclass in older ComfyUI versions: never turn a
             # Cancel into a warning
