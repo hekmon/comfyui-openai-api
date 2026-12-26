@@ -64,7 +64,7 @@ SERVER_TYPES: dict[str, ServerType] = {
     "Unsloth Studio": ServerType(
         "/models/unload", needs_model=True,
         body=lambda model: {"model": model},
-        auth_hint=" (Unsloth Studio expects one of its sk-unsloth-... API keys, or OPENAI_API_KEY unset with keyless access)",
+        auth_hint=" (Unsloth Studio expects one of its sk-unsloth-... API keys: its keyless access does not allow to unload over the network)",
         route_hint=" (Unsloth Studio has this route since version 0.1.907: update it)"),
     # Two ways to free the VRAM. The sleep must always name the model: without
     # one, Basalt holds the whole server and answers 503 to every request until
@@ -209,7 +209,7 @@ class UnloadModel(io.ComfyNode):
                     display_name="Server Type",
                     options=list(SERVER_TYPES.keys()),
                     default="ollama",
-                    tooltip="The inference server software. tabbyAPI: needs an admin key in OPENAI_API_KEY, and reloads on the next request only with inline_model_loading: true in its config.yml (and an admin key). llama.cpp: only in router mode (llama-server started without -m), reloads on demand unless --no-models-autoload. LM Studio: reloads on demand with JIT loading enabled (default). ollama: reloads on demand. Unsloth Studio: needs version 0.1.907 or later and a Studio API key (sk-unsloth-...) in OPENAI_API_KEY, or keyless access with OPENAI_API_KEY unset; reloads on demand only with Model auto-switch enabled (Settings > API, off by default). Basalt (sleep): needs version 0.8.0 or later on Linux; frees the VRAM but keeps the model in RAM, the next request wakes it in seconds. Basalt (unload): frees the VRAM and the RAM, the next request loads the model from the disk again. Strata: reloads on demand.",
+                    tooltip="The inference server software. tabbyAPI: needs an admin key in OPENAI_API_KEY, and reloads on the next request only with inline_model_loading: true in its config.yml (and an admin key). llama.cpp: only in router mode (llama-server started without -m), reloads on demand unless --no-models-autoload. LM Studio: reloads on demand with JIT loading enabled (default). ollama: reloads on demand. Unsloth Studio: needs version 0.1.907 or later and a Studio API key (sk-unsloth-...) in OPENAI_API_KEY (its keyless access is not enough over the network); reloads on demand only with Model auto-switch enabled (Settings > API, off by default). Basalt (sleep): needs version 0.8.0 or later on Linux; frees the VRAM but keeps the model in RAM, the next request wakes it in seconds. Basalt (unload): frees the VRAM and the RAM, the next request loads the model from the disk again. Strata: reloads on demand.",
                 ),
                 io.String.Input(
                     id="model",

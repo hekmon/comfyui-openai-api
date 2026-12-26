@@ -198,7 +198,7 @@ Asks a local inference server to unload its model, e.g. to free VRAM before an i
 | [Strata](https://github.com/Niko1221/Strata) | `POST /v1/unload` | yes, automatic | its API key in `OPENAI_API_KEY`, if it has one |
 
 1. `llama-server` started without `-m` (with `--models-dir`, `--models-preset` or the cache).
-2. Both under *Settings > API* in Unsloth Studio (*Model auto-switch* is off by default). The key (`sk-unsloth-...`) goes in `OPENAI_API_KEY`; with keyless access, leave `OPENAI_API_KEY` unset or turn off `Use API Key` on the Client node.
+2. Both under *Settings > API* in Unsloth Studio (*Model auto-switch* is off by default). The key (`sk-unsloth-...`) goes in `OPENAI_API_KEY`. Keyless access is not enough: over the network, it refuses to unload a model, and it only answers with a model that is already loaded.
 3. `inline_model_loading: true` in its `config.yml`, and the Chat Completion model name must match a folder of its `model_dir`. Unload and inline loading both require an admin key.
 4. [Basalt](https://github.com/jesdga95/basalt) can free the VRAM in two ways. *Sleep* keeps the model and its conversations in RAM: the fastest to resume, but this RAM is not available for the image models. *Unload* frees both, for a slower next request. Both use its API key, if it has one. If a sleep or an unload takes longer than 10 seconds, raise `Timeout`.
 
@@ -266,6 +266,7 @@ The Client node reads the API key from the `OPENAI_API_KEY` environment variable
 - **Authenticated servers** (official OpenAI API, cloud providers...): set the variable before starting ComfyUI, e.g. `export OPENAI_API_KEY=sk-...` (Linux/macOS). On Windows, `setx OPENAI_API_KEY sk-...`, then start ComfyUI from a new terminal (or relaunch it). In Docker, pass it with `-e OPENAI_API_KEY=sk-...`.
 - **ComfyUI Desktop**: an installation can define its own environment variables, which override the system ones: make sure `OPENAI_API_KEY` there holds the key only. A key with non ASCII or control characters (e.g. pasted text) is refused with an explicit error, without showing it. Surrounding spaces are removed.
 - **Keyless servers** (vLLM, llama.cpp, some Ollama setups, Unsloth Studio with keyless access...): nothing to configure. These servers require an `Authorization` header but do not check its value: if the variable is not set (or empty), the client sends the `not-needed` placeholder (Unsloth Studio only accepts a few such dummy values).
+- **Unsloth Studio with keyless access**: use `localhost` or the IP address of the server in the `Base URL`, as it refuses any other host name, and load the model first. To load models on demand or to unload them, use a Studio API key.
 - **Imported workflows**: the key is sent to whatever `Base URL` the Client node of the workflow uses, so check it before running a workflow you did not write.
 - **Defense in depth**: if you share generated images, launch ComfyUI with `--disable-metadata` (or enable *Settings > Server-Config > Disable saving prompt metadata in files* in ComfyUI Desktop) to strip the workflow metadata from output files.
 
