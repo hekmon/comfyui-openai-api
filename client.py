@@ -1,6 +1,8 @@
+import os
+import re
 from urllib.parse import urlparse
 
-from openai import AsyncOpenAI, OpenAIError
+from openai import AsyncOpenAI, Omit, OpenAIError
 from comfy_api.latest import io
 
 from . import aioloop
@@ -11,10 +13,9 @@ from .iotypes import ParamClient, check_input
 # API keys must never travel through widget inputs: ComfyUI serializes every
 # widget value (even from bypassed nodes) into the `prompt` and `workflow`
 # metadata chunks of generated images and exported workflows, which would leak
-# them. The key instead comes from the OPENAI_API_KEY environment variable at
+# them. The key instead comes from an endpoint-specific or global environment variable at
 # execution time, with a placeholder for keyless servers (KEYLESS_API_KEY).
-# The variable is read by the OpenAI SDK itself (its documented default when no
-# api_key is given): this module only checks what the SDK picked up.
+# The global variable is read by the SDK when no endpoint override is given.
 
 logger = get_logger(__name__)
 
@@ -22,7 +23,7 @@ logger = get_logger(__name__)
 _warned_base_urls: set[str] = set()
 
 
-def clean_api_key(api_key: str) -> str:
+def clean_api_key(api_key: str, variable: str = "OPENAI_API_KEY") -> str:
     """Clean the API key read by the SDK from the OPENAI_API_KEY environment
     variable, the keyless placeholder when it is empty. The key ends up in the
     Authorization HTTP header, which only accepts printable ASCII: fail early
@@ -36,7 +37,7 @@ def clean_api_key(api_key: str) -> str:
     invalid_at = next((i for i, c in enumerate(api_key) if not " " <= c <= "~"), None)
     if invalid_at is not None:
         raise ValueError(
-            "The OPENAI_API_KEY environment variable does not contain a valid API key: "
+            f"The {variable} environment variable does not contain a valid API key: "
             f"it is {len(api_key)} characters long and has a non ASCII or control character "
             f"at position {invalid_at}, which an HTTP header can not carry (its value is not shown on purpose). "
             "It probably holds pasted text instead of a key: check where it is set "
@@ -61,9 +62,30 @@ def check_base_url(base_url: str) -> str | None:
     return None
 
 
+def endpoint_key_variable(base_url: str) -> str:
+    """http://192.168.1.10:8888/v1 -> OPENAI_API_KEY_192_168_1_10_8888"""
+    url = urlparse(base_url)
+    host = url.hostname or ""
+    if url.port is not None:
+        host += f"_{url.port}"
+    return "OPENAI_API_KEY_" + re.sub(r"[^A-Za-z0-9]", "_", host).upper()
+
+
 async def _build_client(base_url: str, max_retries: int, timeout: int) -> AsyncOpenAI:
     # A coroutine only to run on the API client loop
     options = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
+    # Explicit keyless access must neither inherit the global key nor send
+    # the placeholder: some servers reject any Authorization header.
+    variable = endpoint_key_variable(base_url)
+    endpoint_key = os.environ.get(variable, "").strip()
+    if endpoint_key.lower() == "none":
+        return AsyncOpenAI(
+            api_key=KEYLESS_API_KEY,
+            default_headers={"Authorization": Omit()},
+            **options,
+        )
+    if endpoint_key:
+        return AsyncOpenAI(api_key=clean_api_key(endpoint_key, variable), **options)
     try:
         # No api_key: the SDK reads the OPENAI_API_KEY environment variable
         client = AsyncOpenAI(**options)
@@ -86,7 +108,7 @@ class Client(io.ComfyNode):
             node_id="OAIAPI_Client",
             display_name="OpenAI API - Client",
             category="OpenAI API",
-            description="The OpenAI API client used to perform chat completions. The API key is read from the OPENAI_API_KEY environment variable at execution time and must never be stored in the workflow: ComfyUI embeds widget values into the metadata of generated images, which would leak it.",
+            description="The OpenAI API client used to perform chat completions. API keys are read from OPENAI_API_KEY_<HOST>[_<PORT>] or OPENAI_API_KEY at execution time. Set the endpoint variable to 'none' for no Authorization header. Never store keys in the workflow: ComfyUI embeds widget values into the metadata of generated images, which would leak them.",
             inputs=[
                 io.String.Input(
                     id="base_url",

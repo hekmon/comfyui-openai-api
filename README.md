@@ -258,13 +258,33 @@ Prompt tokens: 6165 (cache read: 4800, uncached: 1365), Completions tokens: 72 (
 
 ## API key
 
-The Client node reads the API key from the `OPENAI_API_KEY` environment variable **at execution time**. It is intentionally impossible to enter an API key inside the workflow.
+The Client node reads the API key from an endpoint-specific environment variable, falling back to `OPENAI_API_KEY`, **at execution time**. It is intentionally impossible to enter an API key inside the workflow.
+
+For a separate key per endpoint, use `OPENAI_API_KEY_<HOST>[_<PORT>]`: uppercase the hostname, replace every non-alphanumeric character with `_`, and append the explicit port if present. For example, `http://10.0.0.19:8888/v1` uses `OPENAI_API_KEY_10_0_0_19_8888`. The URL scheme and path do not affect the variable name. Unset or blank endpoint variables fall back to `OPENAI_API_KEY`.
+
+To explicitly use **keyless access** for that endpoint, set its variable to `none` (case-insensitive). This skips the global key and sends **no Authorization header**. For example, for an Unsloth server at `http://10.0.0.19:8888/v1`, set this before starting ComfyUI:
+
+```bash
+export OPENAI_API_KEY_10_0_0_19_8888=none
+```
+
+If the Client node instead uses `http://unsloth.internal:8888/v1`, configure the hostname-based variable:
+
+```bash
+export OPENAI_API_KEY_UNSLOTH_INTERNAL_8888=none
+```
+
+The variable matches the hostname or IP address written in the Client node's Base URL, without resolving DNS. Even if `unsloth.internal` resolves to `10.0.0.19`, these are separate settings: set both variables if you use both URLs. A different explicit port also needs its own variable. Restart ComfyUI after changing the environment variables.
+
+These overrides can coexist with a global `OPENAI_API_KEY` for authenticated providers. Setting an endpoint variable to `none` disables authentication only for that endpoint; leaving it empty falls back to the global key. To authenticate that endpoint instead, replace `none` with its real API key.
+
+On Windows, use `setx OPENAI_API_KEY_UNSLOTH_INTERNAL_8888 none`, then start ComfyUI from a new terminal (or relaunch it). In Docker, pass `-e OPENAI_API_KEY_UNSLOTH_INTERNAL_8888=none`. Use the corresponding IP-based variable when the Base URL contains the IP address.
 
 **Never store a real API key in a workflow.** ComfyUI saves every node widget value, even from bypassed nodes, into the metadata of generated images and exported workflow files. Anyone you share an image or a workflow with (Discord, Reddit, forum attachments...) can read the key back from those metadata. This is a ComfyUI core behavior (see the [official workflow metadata documentation](https://docs.comfy.org/development/api-development/workflow-metadata)) that no custom node can opt out of: any node exposing a key widget leaks it.
 
 - **Authenticated servers** (official OpenAI API, cloud providers...): set the variable before starting ComfyUI, e.g. `export OPENAI_API_KEY=sk-...` (Linux/macOS). On Windows, `setx OPENAI_API_KEY sk-...`, then start ComfyUI from a new terminal (or relaunch it). In Docker, pass it with `-e OPENAI_API_KEY=sk-...`.
 - **ComfyUI Desktop**: an installation can define its own environment variables, which override the system ones: make sure `OPENAI_API_KEY` there holds the key only. A key with non ASCII or control characters (e.g. pasted text) is refused with an explicit error, without showing it. Surrounding spaces are removed.
-- **Keyless servers** (vLLM, llama.cpp, some Ollama setups, Unsloth Studio with keyless access...): nothing to configure. These servers require an `Authorization` header but do not check its value: if the variable is not set (or empty), the client sends the `not-needed` placeholder (Unsloth Studio only accepts a few such dummy values).
+- **Keyless servers**: when neither variable supplies a key, the client sends the `not-needed` placeholder for compatibility with servers that expect a dummy key. For servers that require the Authorization header to be absent, set the endpoint variable to `none` as shown above.
 - **Imported workflows**: the key is sent to whatever `Base URL` the Client node of the workflow uses, so check it before running a workflow you did not write.
 - **Defense in depth**: if you share generated images, launch ComfyUI with `--disable-metadata` (or enable *Settings > Server-Config > Disable saving prompt metadata in files* in ComfyUI Desktop) to strip the workflow metadata from output files.
 
@@ -274,7 +294,7 @@ If you used a version older than 3.0.0 with a real key and shared generated imag
 
 - **Connection error or timeout**: check that the server is running and that the `Base URL` reaches it from the machine running ComfyUI (`localhost` is that machine, see [Client](#client)).
 - **HTTP 404**: a model name the server does not know, or a `Base URL` without its API prefix (usually `/v1`; a Base URL without any path triggers a warning in the console).
-- **HTTP 401**: the server needs an API key, see [API key](#api-key). Free cloud models (e.g. OpenRouter `:free` ones) need one too.
+- **HTTP 401**: check the endpoint's authentication settings, see [API key](#api-key). Authenticated servers need a valid key; keyless servers that reject Authorization headers need the endpoint variable set to `none`. Free cloud models (e.g. OpenRouter `:free` ones) need a key too.
 - **HTTP 400 or 422 on the second turn, mentioning `reasoning`**: the server rejects the reasoning sent back. Turn `Send Back Reasoning` off.
 - **HTTP 429**: rate limited. With free cloud models, the shared quota of the upstream provider is often exhausted for a while: retry later or pick another model.
 - **Empty response**: the model probably spent its token budget reasoning (the console warning says so). Raise Max Tokens (512 by default on the option node), or lower the Reasoning Effort.
