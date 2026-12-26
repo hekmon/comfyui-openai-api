@@ -18,10 +18,11 @@ def has_no_api_prefix(base_url: str) -> bool:
     return urlparse(base_url).path in ("", "/")
 
 
-# The API key sent when OPENAI_API_KEY is unset: keyless servers (vLLM,
-# llama.cpp...) require an Authorization header but do not validate its
-# value, and Unsloth Studio in keyless mode only accepts a few well known
-# dummy values ("not-needed", "lm-studio", "ollama", "no-key-required").
+# The API key sent when OPENAI_API_KEY is unset, or ignored (Use API Key off on
+# the Client node): keyless servers (vLLM, llama.cpp...) require an
+# Authorization header but do not validate its value, and Unsloth Studio in
+# keyless mode only accepts a few well known dummy values ("not-needed",
+# "lm-studio", "ollama", "no-key-required").
 KEYLESS_API_KEY = "not-needed"
 
 
@@ -135,6 +136,11 @@ def describe_api_error(err: Exception, client: AsyncOpenAI, hints: dict[int, str
             hint = _STATUS_HINTS.get(status)
         if hint is not None:
             message += f". Hint: {hint}"
+        if status in (401, 403):
+            if client.api_key == KEYLESS_API_KEY:
+                message += ". No API key was sent: OPENAI_API_KEY is not set, or Use API Key is off on the Client node"
+            else:
+                message += ". The key of OPENAI_API_KEY was sent: if this server needs none, turn off Use API Key on the Client node"
         return redact(message, client)
     if isinstance(err, openai.APIConnectionError):
         reason = _connection_error_reason(err)

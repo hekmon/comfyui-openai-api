@@ -14,7 +14,10 @@ from .iotypes import ParamClient, check_input
 # them. The key instead comes from the OPENAI_API_KEY environment variable at
 # execution time, with a placeholder for keyless servers (KEYLESS_API_KEY).
 # The variable is read by the OpenAI SDK itself (its documented default when no
-# api_key is given): this module only checks what the SDK picked up.
+# api_key is given): this module only checks what the SDK picked up. With Use
+# API Key off, the placeholder is given as api_key: the SDK then ignores the
+# variable. Do not read any environment variable here, even for a key per
+# server: the Comfy registry flags the versions that do.
 
 logger = get_logger(__name__)
 
@@ -61,9 +64,12 @@ def check_base_url(base_url: str) -> str | None:
     return None
 
 
-async def _build_client(base_url: str, max_retries: int, timeout: int) -> AsyncOpenAI:
+async def _build_client(base_url: str, max_retries: int, timeout: int, use_api_key: bool) -> AsyncOpenAI:
     # A coroutine only to run on the API client loop
     options = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
+    if not use_api_key:
+        # With an explicit api_key, the SDK does not read OPENAI_API_KEY
+        return AsyncOpenAI(api_key=KEYLESS_API_KEY, **options)
     try:
         # No api_key: the SDK reads the OPENAI_API_KEY environment variable
         client = AsyncOpenAI(**options)
@@ -113,6 +119,14 @@ class Client(io.ComfyNode):
                     max=86400,  # explicit, otherwise the frontend caps it at 2048
                     advanced=True,
                 ),
+                io.Boolean.Input(
+                    id="use_api_key",
+                    display_name="Use API Key",
+                    optional=True,
+                    default=True,
+                    advanced=True,
+                    tooltip="Send the API key of the OPENAI_API_KEY environment variable to this server. Disable for a server that needs no key while the variable holds the key of another one: the variable is then ignored and a dummy key (not-needed) is sent instead. Without the variable, it makes no difference.",
+                ),
             ],
             outputs=[
                 ParamClient.Output(
@@ -131,7 +145,8 @@ class Client(io.ComfyNode):
         return check_base_url(base_url) or True
 
     @classmethod
-    async def execute(cls, base_url: str, max_retries: int, timeout: int) -> io.NodeOutput:
+    async def execute(cls, base_url: str, max_retries: int, timeout: int,
+                      use_api_key: bool = True) -> io.NodeOutput:
         # A linked Base URL is not checked by validate_inputs (None there)
         if not isinstance(base_url, str) or base_url.strip() == "":
             raise ValueError(
@@ -143,6 +158,8 @@ class Client(io.ComfyNode):
         # Linked numbers: a None timeout would mean no timeout at all
         check_input(max_retries, int, "Max Retries", "a whole number", "Client", optional=False)
         check_input(timeout, (int, float), "Timeout", "a number", "Client", optional=False)
+        # Never guess here: a wrong value could send the key to the wrong server
+        check_input(use_api_key, bool, "Use API Key", "a boolean", "Client", optional=False)
         error = check_base_url(base_url)
         if error is not None:
             raise ValueError(f"Client: {error}")
@@ -157,6 +174,6 @@ class Client(io.ComfyNode):
         # reused across prompts while ComfyUI caches it: its connections are
         # kept alive between requests. Built and used on the API client loop
         # only (see aioloop), never on the per prompt ComfyUI one.
-        client = await aioloop.submit(_build_client(base_url, max_retries, timeout))
+        client = await aioloop.submit(_build_client(base_url, max_retries, timeout, use_api_key))
         aioloop.close_when_collected(client)
         return io.NodeOutput(client)
